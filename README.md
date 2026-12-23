@@ -16,11 +16,13 @@ Each patch folder has its own README with the steps, plus `install.sh` and
 
 ## Configs
 
-Settings files and notes go in [`configs/`](configs/).
+| Config | What it does |
+|---|---|
+| [scrolling](configs/scrolling/) | Smaller scroll steps: Cutefish's hidden `scrollSpeed`, Zed, Helium and VMware settings |
 
 ## Layout
 
 ```
 patches/<name>/   one folder per patch: the .patch file, README, install.sh, uninstall.sh
-configs/          settings for Cutefish and the apps used with it
+configs/<name>/   one folder per topic: README with the settings, plus any scripts
 ```
