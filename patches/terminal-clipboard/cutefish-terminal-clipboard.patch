@@ -1,0 +1,187 @@
+diff --git a/lib/terminalview.h b/lib/terminalview.h
+index 4d9e022..1f3af91 100644
+--- a/lib/terminalview.h
++++ b/lib/terminalview.h
+@@ -46,6 +46,8 @@ public:
+     // The bell is passed on through notifyBell, or ignored.
+     void setNotifiesBell(bool notifies) { m_notifiesBell = notifies; }
+     void setConfirmMultilinePaste(bool confirm) { m_confirmMultilinePaste = confirm; }
++    // A finished selection goes to the clipboard as well as the primary selection.
++    void setCopyOnSelect(bool copy) { m_copyOnSelect = copy; }
+     // The default background over the window's; 0 leaves it to the window.
+     void setBackgroundOpacity(double opacity);
+     // What links under the pointer are underlined in.
+@@ -231,6 +233,7 @@ private:
+ 
+     bool m_notifiesBell = false;
+     bool m_confirmMultilinePaste = true;
++    bool m_copyOnSelect = false;
+     std::string m_pendingPaste;
+ 
+     // The pointer.
+diff --git a/lib/terminalviewinput.cpp b/lib/terminalviewinput.cpp
+index 8a4249e..2901d07 100644
+--- a/lib/terminalviewinput.cpp
++++ b/lib/terminalviewinput.cpp
+@@ -423,7 +423,10 @@ void TerminalView::selectionRelease(ui::PointF point)
+     ghostty_selection_gesture_event_set(m_releaseEvent, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, ok ? &ref : nullptr);
+     ghostty_selection_gesture_event(m_gesture, terminal->handle(), m_releaseEvent, nullptr);
+     if (terminal->hasSelection()) {
+-        ui::Clipboard::setText(terminal->selectedText(), ui::ClipboardMode::Selection);
++        const std::string text = terminal->selectedText();
++        ui::Clipboard::setText(text, ui::ClipboardMode::Selection);
++        if (m_copyOnSelect)
++            ui::Clipboard::setText(text);
+         return;
+     }
+ 
+diff --git a/src/settingsdialog.cpp b/src/settingsdialog.cpp
+index df00aa6..7ec94a1 100644
+--- a/src/settingsdialog.cpp
++++ b/src/settingsdialog.cpp
+@@ -327,8 +327,12 @@ public:
+ 
+         visualBell = behaviour->addRow(tr("Flash on Bell"))->addControl<Switch>();
+         visualBell->onToggled = [&settings](bool checked) { settings.setVisualBell(checked); };
+-        confirmPaste = behaviour->addRow(tr("Warn Before Pasting Multiple Lines"), true)->addControl<Switch>();
++        confirmPaste = behaviour->addRow(tr("Warn Before Pasting Multiple Lines"))->addControl<Switch>();
+         confirmPaste->onToggled = [&settings](bool checked) { settings.setConfirmMultilinePaste(checked); };
++        copyOnSelect = behaviour->addRow(tr("Copy on Select"))->addControl<Switch>();
++        copyOnSelect->onToggled = [&settings](bool checked) { settings.setCopyOnSelect(checked); };
++        rightClickPaste = behaviour->addRow(tr("Right Click Copies and Pastes"), true)->addControl<Switch>();
++        rightClickPaste->onToggled = [&settings](bool checked) { settings.setRightClickPaste(checked); };
+     }
+ 
+     // The settings as they are now.
+@@ -366,6 +370,8 @@ public:
+         scrollback->setCurrentIndex(lines == kScrollbackLines.end() ? 0 : int(lines - kScrollbackLines.begin()));
+         visualBell->setChecked(settings.visualBell());
+         confirmPaste->setChecked(settings.confirmMultilinePaste());
++        copyOnSelect->setChecked(settings.copyOnSelect());
++        rightClickPaste->setChecked(settings.rightClickPaste());
+         requestLayout();
+     }
+ 
+@@ -390,6 +396,8 @@ public:
+     RowComboBox* scrollback;
+     Switch* visualBell;
+     Switch* confirmPaste;
++    Switch* copyOnSelect;
++    Switch* rightClickPaste;
+ 
+ protected:
+     // A column, large spacing between, at whole logical pixels.
+diff --git a/src/terminalpage.cpp b/src/terminalpage.cpp
+index 6af3c52..a7b2e19 100644
+--- a/src/terminalpage.cpp
++++ b/src/terminalpage.cpp
+@@ -50,7 +50,19 @@ TerminalPage::TerminalPage(TerminalWindow* window, const std::string& path, cons
+     m_terminal->setSession(m_session.get());
+ 
+     m_terminal->onShortcut = [this](const cutefish::ui::KeyEvent& event) { return handleShortcut(event); };
+-    m_terminal->onContextMenu = [this](double x, double y) { openMenu(x, y); };
++    m_terminal->onContextMenu = [this](double x, double y) {
++        // Like Windows Terminal and PuTTY: copy what is selected, else paste.
++        if (m_window->settings().rightClickPaste()) {
++            if (m_terminal->hasSelection()) {
++                m_terminal->copyClipboard();
++                m_terminal->clearSelection();
++            } else {
++                m_terminal->pasteClipboard();
++            }
++            return;
++        }
++        openMenu(x, y);
++    };
+     m_terminal->onLinkActivated = [this](const std::string& url) { m_window->openLink(url); };
+ 
+     m_connections.push_back(m_session->finished.connect([this] { terminalClosed(); }));
+@@ -114,6 +126,7 @@ void TerminalPage::applySettings()
+     m_terminal->setCursorShape(settings.cursorShape());
+     m_terminal->setNotifiesBell(settings.visualBell());
+     m_terminal->setConfirmMultilinePaste(settings.confirmMultilinePaste());
++    m_terminal->setCopyOnSelect(settings.copyOnSelect());
+     m_terminal->setLinkColor(m_window->chromeForeground());
+     m_scrollBar->setDarkMode(m_window->chromeDark());
+     m_session->setScrollbackLines(settings.scrollbackLines());
+diff --git a/src/terminalsettings.cpp b/src/terminalsettings.cpp
+index e715278..bbe1835 100644
+--- a/src/terminalsettings.cpp
++++ b/src/terminalsettings.cpp
+@@ -16,6 +16,8 @@ TerminalSettings::TerminalSettings(const std::string& path)
+     m_scrollbackLines = int(m_settings->intValue("scrollbackLines", m_scrollbackLines));
+     m_visualBell = m_settings->boolValue("visualBell", m_visualBell);
+     m_confirmMultilinePaste = m_settings->boolValue("confirmMultilinePaste", m_confirmMultilinePaste);
++    m_rightClickPaste = m_settings->boolValue("rightClickPaste", m_rightClickPaste);
++    m_copyOnSelect = m_settings->boolValue("copyOnSelect", m_copyOnSelect);
+     m_colorScheme = m_settings->stringValue("colorScheme", m_colorScheme);
+     if (m_colorScheme.empty())
+         m_colorScheme = "TokyoNight";
+@@ -46,6 +48,10 @@ void TerminalSettings::save(const std::string& key)
+         m_settings->setValue(key, m_visualBell);
+     else if (key == "confirmMultilinePaste")
+         m_settings->setValue(key, m_confirmMultilinePaste);
++    else if (key == "rightClickPaste")
++        m_settings->setValue(key, m_rightClickPaste);
++    else if (key == "copyOnSelect")
++        m_settings->setValue(key, m_copyOnSelect);
+     else if (key == "colorScheme")
+         m_settings->setValue(key, m_colorScheme);
+     else if (key == "opacity")
+@@ -112,6 +118,22 @@ void TerminalSettings::setConfirmMultilinePaste(bool confirm)
+     save("confirmMultilinePaste");
+ }
+ 
++void TerminalSettings::setRightClickPaste(bool paste)
++{
++    if (paste == m_rightClickPaste)
++        return;
++    m_rightClickPaste = paste;
++    save("rightClickPaste");
++}
++
++void TerminalSettings::setCopyOnSelect(bool copy)
++{
++    if (copy == m_copyOnSelect)
++        return;
++    m_copyOnSelect = copy;
++    save("copyOnSelect");
++}
++
+ void TerminalSettings::setColorScheme(const std::string& scheme)
+ {
+     if (scheme == m_colorScheme)
+diff --git a/src/terminalsettings.h b/src/terminalsettings.h
+index cc83ae9..9516814 100644
+--- a/src/terminalsettings.h
++++ b/src/terminalsettings.h
+@@ -31,6 +31,11 @@ public:
+     int scrollbackLines() const { return m_scrollbackLines; }
+     bool visualBell() const { return m_visualBell; }
+     bool confirmMultilinePaste() const { return m_confirmMultilinePaste; }
++    // A right click copies the selection if there is one, else pastes,
++    // instead of opening the menu.
++    bool rightClickPaste() const { return m_rightClickPaste; }
++    // Selecting text with the mouse copies it to the clipboard.
++    bool copyOnSelect() const { return m_copyOnSelect; }
+     // A bundled colour scheme, by file name; an empty one from before themes
+     // existed reads as TokyoNight.
+     const std::string& colorScheme() const { return m_colorScheme; }
+@@ -44,6 +49,8 @@ public:
+     void setScrollbackLines(int lines);
+     void setVisualBell(bool visual);
+     void setConfirmMultilinePaste(bool confirm);
++    void setRightClickPaste(bool paste);
++    void setCopyOnSelect(bool copy);
+     void setColorScheme(const std::string& scheme);
+     void setOpacity(double opacity);
+     void setBlur(bool blur);
+@@ -62,6 +69,8 @@ private:
+     int m_scrollbackLines = 10000;
+     bool m_visualBell = false;
+     bool m_confirmMultilinePaste = true;
++    bool m_rightClickPaste = false;
++    bool m_copyOnSelect = false;
+     std::string m_colorScheme = "TokyoNight";
+     double m_opacity = 0.85;
+     bool m_blur = true;
