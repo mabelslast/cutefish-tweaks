@@ -61,6 +61,7 @@ sudo apt install git cmake pkg-config build-essential gettext \
     libegl-dev libgbm-dev libgles-dev libdrm-dev libinput-dev libseat-dev libudev-dev \
     libharfbuzz-dev libfreetype-dev libfontconfig-dev libicu-dev \
     libwayland-dev wayland-protocols libxkbcommon-dev libpam0g-dev \
+    libpipewire-0.3-dev libspa-0.2-dev libsystemd-dev \
     libxcb1-dev libxcb-composite0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-sync-dev libxcb-render0-dev
 ```
 
