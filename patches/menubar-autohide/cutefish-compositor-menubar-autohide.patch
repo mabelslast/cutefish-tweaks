@@ -1,0 +1,202 @@
+diff --git a/src/wm/dock_layout_manager.cpp b/src/wm/dock_layout_manager.cpp
+index 8d6d34e..c866727 100644
+--- a/src/wm/dock_layout_manager.cpp
++++ b/src/wm/dock_layout_manager.cpp
+@@ -178,6 +178,14 @@ void DockLayoutManager::setBehavior(DockAutoHideBehavior behavior)
+     update();
+ }
+ 
++void DockLayoutManager::setPanelAutoHide(bool autoHide)
++{
++    if (autoHide == m_panelAutoHide)
++        return;
++    m_panelAutoHide = autoHide;
++    update();
++}
++
+ void DockLayoutManager::setSessionStarting(bool starting)
+ {
+     if (starting == m_sessionStarting)
+@@ -286,8 +294,10 @@ DockVisibilityState DockLayoutManager::computeVisibility(const Window *dock,
+     const WorkspaceState workspace = workspaceStateFor(output);
+     if (isAwayForSession() || workspace == WorkspaceState::Fullscreen)
+         return DockVisibilityState::AutoHide;
+-    if (dock->role() == WindowRole::Panel)
+-        return DockVisibilityState::Visible;
++    if (dock->role() == WindowRole::Panel) {
++        return m_panelAutoHide && workspace == WorkspaceState::Maximized ? DockVisibilityState::AutoHide
++                                                                          : DockVisibilityState::Visible;
++    }
+     switch (m_behavior) {
+     case DockAutoHideBehavior::Never:
+         return DockVisibilityState::Visible;
+@@ -322,16 +332,21 @@ DockAutoHideState DockLayoutManager::computeAutoHideState(const Window *dock, co
+     if (dock->role() == WindowRole::Dock && fullscreenCapturesPointer(output))
+         return DockAutoHideState::Hidden;
+ 
++    // Over a fullscreen window the top bar comes back only for one that asked
++    // for its bars; over a maximized one (MenuBar/AutoHide) it comes back at
++    // the edge like the dock.
++    const Window *fullscreen = isTopBar(dock, entry, output) ? fullscreenWindowFor(output) : nullptr;
+     if (isTopBar(dock, entry, output)) {
+-        const Window *fullscreen = fullscreenWindowFor(output);
+-        if (!fullscreen || !fullscreen->rootSurface() || !fullscreen->rootSurface()->hasFullscreenBars())
++        const bool overMaximized = !fullscreen && m_panelAutoHide;
++        if (!overMaximized
++            && (!fullscreen || !fullscreen->rootSurface() || !fullscreen->rootSurface()->hasFullscreenBars()))
+             return DockAutoHideState::Hidden;
+     }
+ 
+     if (m_pointer) {
+         base::Rect region = shownRegion(reachedBounds(dock, entry.edge), output, entry.edge);
+-        if (isTopBar(dock, entry, output))
+-            region.setBottom(region.bottom() + fullscreenWindowFor(output)->rootSurface()->fullscreenBarsHeight());
++        if (fullscreen)
++            region.setBottom(region.bottom() + fullscreen->rootSurface()->fullscreenBarsHeight());
+         if (revealing && region.contains(m_pointer->toPoint()))
+             return DockAutoHideState::Shown;
+         if (revealStrip(output, entry.edge).contains(m_pointer->toPoint()))
+diff --git a/src/wm/dock_layout_manager.h b/src/wm/dock_layout_manager.h
+index c699936..4a11d50 100644
+--- a/src/wm/dock_layout_manager.h
++++ b/src/wm/dock_layout_manager.h
+@@ -62,6 +62,11 @@ public:
+     DockAutoHideBehavior behavior() const { return m_behavior; }
+     void setBehavior(DockAutoHideBehavior behavior);
+ 
++    // The menu bar slides away while a window is maximized and comes back at
++    // the top edge, as the dock's smart hide does. Off by default.
++    bool panelAutoHide() const { return m_panelAutoHide; }
++    void setPanelAutoHide(bool autoHide);
++
+     void setSessionStarting(bool starting);
+ 
+     void setSessionEnding(bool ending);
+@@ -129,6 +134,7 @@ private:
+ 
+     WindowManager *m_manager = nullptr;
+     DockAutoHideBehavior m_behavior = DockAutoHideBehavior::Never;
++    bool m_panelAutoHide = false;
+     bool m_sessionStarting = false;
+     bool m_sessionEnding = false;
+     std::map<Window *, std::unique_ptr<Dock>> m_docks;
+diff --git a/src/wm/dock_preferences.cpp b/src/wm/dock_preferences.cpp
+index a24e9c1..4a26990 100644
+--- a/src/wm/dock_preferences.cpp
++++ b/src/wm/dock_preferences.cpp
+@@ -55,6 +55,9 @@ void DockPreferences::reload()
+     m_settings.reload();
+     m_layout.setBehavior(behaviorFromSetting(int(m_settings.intValue("Dock/Visibility", 0))));
+     m_manager.setDockTransitionsAbovePanels(m_settings.boolValue("Dock/MinimizedArea", true));
++    const bool menuBarAutoHide = m_settings.boolValue("MenuBar/AutoHide", false);
++    m_layout.setPanelAutoHide(menuBarAutoHide);
++    m_manager.setTopPanelYieldsToMaximized(menuBarAutoHide);
+     m_manager.setMinimizeEffect(scene::minimizeEffectFromInt(
+             int(m_settings.intValue("Dock/MinimizeEffect", int(scene::MinimizeEffect::Scale)))));
+ }
+diff --git a/src/wm/window_manager.cpp b/src/wm/window_manager.cpp
+index 54aceb9..8f1635b 100644
+--- a/src/wm/window_manager.cpp
++++ b/src/wm/window_manager.cpp
+@@ -546,6 +546,24 @@ void WindowManager::setExclusiveZone(const void *token, ScreenEdge edge, int thi
+     }
+ }
+ 
++void WindowManager::setTopPanelYieldsToMaximized(bool yields)
++{
++    if (!m_exclusiveZones.setTopYieldsToMaximized(yields))
++        return;
++    std::vector<base::Rect> maximized;
++    if (m_exclusiveZones.hasYieldingZone()) {
++        for (const OutputArea &area : outputAreas()) {
++            if (hasMaximizedWindow(area.bounds))
++                maximized.push_back(area.bounds);
++        }
++    }
++    m_maximizedOutputs = std::move(maximized);
++    applyExclusiveZones();
++    if (m_displayManager)
++        notifyWorkAreaChanged();
++    exclusiveZonesChanged();
++}
++
+ void WindowManager::clearExclusiveZone(const void *token)
+ {
+     if (m_exclusiveZones.clear(token)) {
+diff --git a/src/wm/window_manager.h b/src/wm/window_manager.h
+index b2a95df..e6250d9 100644
+--- a/src/wm/window_manager.h
++++ b/src/wm/window_manager.h
+@@ -237,6 +237,8 @@ public:
+ 
+     void setExclusiveZone(const void *token, ScreenEdge edge, int thickness,
+                           const std::string &outputName = {}, bool yieldsToMaximized = false);
++    // The menu bar's space goes to maximized windows (MenuBar/AutoHide).
++    void setTopPanelYieldsToMaximized(bool yields);
+     void clearExclusiveZone(const void *token);
+     bool hasMaximizedWindow(const base::Rect &outputBounds) const;
+     void setDockHidden(const Window *dock, bool hidden);
+diff --git a/src/wm/work_area.cpp b/src/wm/work_area.cpp
+index 317ce08..8019da4 100644
+--- a/src/wm/work_area.cpp
++++ b/src/wm/work_area.cpp
+@@ -33,10 +33,23 @@ bool ExclusiveZones::clear(const void* token)
+     return m_zones.erase(token) != 0;
+ }
+ 
++bool ExclusiveZones::setTopYieldsToMaximized(bool yields)
++{
++    if (yields == m_topYields)
++        return false;
++    m_topYields = yields;
++    return true;
++}
++
++bool ExclusiveZones::yields(const Zone& zone) const
++{
++    return zone.yieldsToMaximized || (m_topYields && zone.edge == ScreenEdge::Top);
++}
++
+ bool ExclusiveZones::hasYieldingZone() const
+ {
+-    return std::any_of(m_zones.begin(), m_zones.end(), [](const auto& entry) {
+-        return entry.second.yieldsToMaximized;
++    return std::any_of(m_zones.begin(), m_zones.end(), [this](const auto& entry) {
++        return yields(entry.second);
+     });
+ }
+ 
+@@ -58,7 +71,7 @@ base::Rect ExclusiveZones::apply(const base::Rect& outputBounds, const std::stri
+             (zone.outputName.empty() && !primary)) {
+             continue;
+         }
+-        if (maximized && zone.yieldsToMaximized)
++        if (maximized && yields(zone))
+             continue;
+         switch (zone.edge) {
+         case ScreenEdge::Top:
+diff --git a/src/wm/work_area.h b/src/wm/work_area.h
+index 02d383a..49b986f 100644
+--- a/src/wm/work_area.h
++++ b/src/wm/work_area.h
+@@ -32,13 +32,20 @@ public:
+     bool isEmpty() const { return m_zones.empty(); }
+     bool hasYieldingZone() const;
+ 
++    // Every zone on the top edge (the menu bar) yields to maximized windows,
++    // as if set with `yieldsToMaximized`. Returns true when that changed.
++    bool setTopYieldsToMaximized(bool yields);
++
+     // Reservations on the same edge do not stack: the largest wins.
+     base::Rect apply(const base::Rect& outputBounds) const;
+     base::Rect apply(const base::Rect& outputBounds, const std::string& outputName, bool primary,
+                      bool maximized = false) const;
+ 
+ private:
++    bool yields(const Zone& zone) const;
++
+     std::map<const void*, Zone> m_zones;
++    bool m_topYields = false;
+ };
+ 
+ } // namespace cutefish::wm

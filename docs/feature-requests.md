@@ -25,7 +25,11 @@ default if you prefer.
 
 ## Menu bar: auto-hide when a window is maximized
 
-**Status:** not posted
+**Status:** done as a patch in
+[`patches/menubar-autohide`](../patches/menubar-autohide/); could be sent as a
+pull request to
+[cutefishos/cutefish-compositor](https://github.com/cutefishos/cutefish-compositor),
+with a switch in Settings → Menu Bar added on top.
 
 An option on the Menu Bar settings page to hide the top bar while a window is
 maximized, and show it again when the pointer touches the top edge. This would

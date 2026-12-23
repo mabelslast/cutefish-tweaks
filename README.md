@@ -10,6 +10,7 @@ Tested on Cutefish 1.0 nightly (Debian 13, Wayland).
 | Patch | What it adds |
 |---|---|
 | [terminal-clipboard](patches/terminal-clipboard/) | Copy on Select and Right-Click Paste switches in Cutefish Terminal |
+| [menubar-autohide](patches/menubar-autohide/) | The menu bar hides while a window is maximized and comes back at the top edge, like the Dock's Smart hide |
 
 Each patch folder has its own README with the steps, plus `install.sh` and
 `uninstall.sh`.
@@ -34,8 +35,9 @@ Each patch folder has its own README with the steps, plus `install.sh` and
 2. [zsh](configs/zsh/): `./setup.sh`, install nvm, log out and in
 3. [zed](configs/zed/): copy `settings.json`
 4. [terminal-clipboard](patches/terminal-clipboard/): `./install.sh`
-5. [scrolling](configs/scrolling/): only if the wheel feels jumpy
-6. [vmware](configs/vmware/): only inside a VM
+5. [menubar-autohide](patches/menubar-autohide/): `./install.sh` (snapshot first in a VM)
+6. [scrolling](configs/scrolling/): only if the wheel feels jumpy
+7. [vmware](configs/vmware/): only inside a VM
 
 ## Layout
 
